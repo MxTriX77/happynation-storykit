@@ -61,7 +61,7 @@ def request(url, body=None, timeout=900, raw=False):
                                           "Api-Revision": "2026-05-20"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as response:
-            return response if raw else json.loads(response.read())
+            return response.read() if raw else json.loads(response.read())
     except urllib.error.HTTPError as error:
         sys.exit(f"error: Gemini API returned {error.code}: {error.read().decode(errors='replace')[:500]}")
     except urllib.error.URLError as error:
@@ -121,9 +121,7 @@ def fetch_video(item, target):
         if state == "FAILED":
             sys.exit(f"error: video file {file_id} failed")
         time.sleep(5)
-    with request(f"{API}/files/{file_id}:download?alt=media", timeout=300, raw=True) as response, \
-            open(target, "wb") as out:
-        shutil.copyfileobj(response, out)
+    target.write_bytes(request(f"{API}/files/{file_id}:download?alt=media", timeout=300, raw=True))
 
 
 def main():
@@ -150,7 +148,14 @@ def main():
     for name, body, cached, _, _ in jobs:
         if not cached.is_file():
             started = time.time()
-            result = request(f"{API}/interactions", body)
+            result = request(f"{API}/interactions", {**body, "background": True}, timeout=120)
+            while result.get("status") not in ("completed", "failed", "cancelled", None):
+                if time.time() - started > 1800:
+                    sys.exit(f"error: {name}: no result after 30 min (interaction {result.get('id')})")
+                time.sleep(10)
+                result = request(f"{API}/interactions/{result['id']}", timeout=120)
+            if result.get("status") != "completed":
+                sys.exit(f"error: {name}: interaction {result.get('status')}: {json.dumps(result)[:500]}")
             if args.kind == "images":
                 cached.write_bytes(base64.b64decode(output(result, "image")["data"]))
             else:
