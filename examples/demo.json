@@ -1,0 +1,23 @@
+{
+  "language": "en",
+  "voice": {"voice": "JBFqnCBsd6RMkjVDRZzb", "stability": 0.5, "speed": 1.0},
+  "voices": {"guest": {"voice": "TX3LPaxmHKxFdv7VOQHJ", "stability": 0.4, "speed": 0.9}},
+  "ambient": {"prompt": "low hum of an old apartment building at night, distant traffic, seamless", "seconds": 10, "loop": true, "volume": 0.25},
+  "tail": 1.5,
+  "scenes": [
+    {
+      "visual": "peephole, the guest outside",
+      "lines": [
+        {"text": "[quietly] There is one rule in this building. You never open the door after midnight."},
+        {"pause": 1.0, "text": "[whispers] It's twelve-oh-four. Someone knocks."},
+        {"who": "guest", "pause": 1.2, "text": "[warmly] I live here too.", "fx": {"reverb": {"decay": 0.8, "wet": 0.3, "delay": 0.04}}}
+      ],
+      "sfx": [{"prompt": "three slow knocks on a heavy apartment door", "seconds": 2, "at": "start", "volume": 0.6}]
+    },
+    {
+      "visual": "stairwell, lights failing",
+      "text": "[quietly] There are forty flats here. You know every face. [pause] Not his.",
+      "sfx": [{"prompt": "slow horror tension riser, dissonant strings, ends abruptly", "seconds": 4, "at": "start", "volume": 0.4}]
+    }
+  ]
+}

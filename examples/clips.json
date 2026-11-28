@@ -1,0 +1,7 @@
+{"episode": "demo", "resolution": "720p",
+ "shots": [
+  {"scene": 1, "image": "media/demo/k1.png", "refs": ["media/demo/ref-guest.png"], "seconds": 6,
+   "prompt": "Use the first image as the opening frame. The man stays perfectly still and never blinks, then slowly tilts his head, handheld camera trembles slightly. Sound: hallway hum, no music, no speech"},
+  {"scene": 2, "image": "media/demo/k2.png", "refs": ["media/demo/ref-guest.png"], "seconds": 6,
+   "prompt": "Use the first image as the opening frame. The lights go out one by one toward the camera, the man is a step closer each time it gets dark. Sound: relay clicks, no music"}
+ ]}

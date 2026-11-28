@@ -1,0 +1,7 @@
+{"episode": "demo", "model": "kling-v3",
+ "style": "realistic found-footage, subtle handheld camera shake",
+ "shots": [
+  {"scene": 1, "image": "media/demo/k1.png", "seconds": 6, "prompt": "the man stays perfectly still and never blinks, then slowly tilts his head",
+   "params": {"negative_prompt": "cartoon, morphing faces, extra people, text, blur, distort, low quality"}},
+  {"scene": 2, "image": "media/demo/k2.png", "seconds": 6, "prompt": "the lights go out one by one toward the camera, the man is a step closer each time it gets dark"}
+ ]}

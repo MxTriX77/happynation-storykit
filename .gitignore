@@ -1,0 +1,16 @@
+# keys
+studio/api
+*.key
+.env
+
+# generated and caches
+out/
+studio/media/
+studio/library/
+node_modules/
+__pycache__/
+*.analysis/
+
+# your own taste config and stories
+STYLE.md
+stories/

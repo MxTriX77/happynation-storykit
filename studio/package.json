@@ -1,0 +1,11 @@
+{
+  "name": "chat-skit-studio",
+  "private": true,
+  "dependencies": {
+    "@fontsource/montserrat": "^5",
+    "@remotion/cli": "4.0.547",
+    "react": "^19",
+    "react-dom": "^19",
+    "remotion": "4.0.547"
+  }
+}

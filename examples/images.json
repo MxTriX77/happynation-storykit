@@ -1,0 +1,7 @@
+{"out": "media/demo", "aspect": "9:16", "size": "1K",
+ "style": "photorealistic found-footage still, shot on a phone camera at night, handheld, slight grain, cold fluorescent light, uncanny and quiet, no text, no logos",
+ "images": [
+  {"name": "ref-guest", "prompt": "character reference: a man in his forties in a grey raincoat, full body, facing the camera, plain light grey background, polite smile that is a little too wide"},
+  {"name": "k1", "refs": ["media/demo/ref-guest.png"], "prompt": "a dim apartment hallway seen through a door peephole, the same man from the reference stands outside the door, perfectly still, smiling"},
+  {"name": "k2", "refs": ["media/demo/ref-guest.png"], "prompt": "the same man from the reference standing at the far end of a long empty stairwell, lights failing one by one"}
+ ]}
