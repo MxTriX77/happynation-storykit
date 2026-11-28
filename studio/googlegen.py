@@ -4,7 +4,7 @@
   googlegen.py images <plan.json> [--yes]   pictures -> <out>/<name>.png
   googlegen.py clips  <plan.json> [--yes]   clips -> media/<episode>/<scene>.mp4 (picked up by story.py)
 
-Image plan: {"out": "media/ep", "style": "added to every prompt", "aspect": "9:16", "size": "1K",
+Image plan: {"out": "media/ep", "style": "added to every prompt; an image's own style replaces it", "aspect": "9:16", "size": "1K",
              "images": [{"name": "k1", "prompt": "...", "refs": ["media/ep/ref-couple.png"]}]}
 Clip plan:  {"episode": "ep", "style": "...", "resolution": "720p",
              "shots": [{"scene": 1, "image": "media/ep/k1.png", "end": "media/ep/k1b.png",
@@ -51,7 +51,9 @@ def part(path, digest):
         sys.exit(f"error: picture {full} is missing")
     data = full.read_bytes()
     digest.update(data)
-    return {"type": "image", "mime_type": mimetypes.guess_type(full.name)[0] or "image/png",
+    # Nano Banana answers with JPEG bytes, which are saved under .png names: trust the bytes.
+    mime = "image/jpeg" if data[:3] == b"\xff\xd8\xff" else mimetypes.guess_type(full.name)[0] or "image/png"
+    return {"type": "image", "mime_type": mime,
             "data": base64.b64encode(data).decode()}
 
 
@@ -83,7 +85,7 @@ def image_jobs(plan, only):
         if only and entry["name"] not in only:
             continue
         digest = hashlib.sha256(IMAGE_MODEL.encode())
-        prompt = ", ".join(p for p in (entry["prompt"], plan.get("style", "")) if p)
+        prompt = ", ".join(p for p in (entry["prompt"], entry.get("style", plan.get("style", ""))) if p)
         refs = [part(path, digest) for path in entry.get("refs", [])]
         body = {"model": IMAGE_MODEL, "input": [{"type": "text", "text": prompt}, *refs],
                 "response_format": {"type": "image", "aspect_ratio": aspect, "image_size": size}}

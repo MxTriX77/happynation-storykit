@@ -8,9 +8,17 @@ then every picture is media/<episode>/<name>.png. Times inside a scene may be gi
 Instead of "text" a scene may have "lines", spoken one after another, each with its own voice:
   {"text": "...", "who": "<name in episode voices>", "voice": {...}, "pause": 0.15 (silence before),
    "at": 1.2 (seconds from the scene's voice start: laid over the others, moves nothing),
+   "sync": 0.25 (starts that long after the previous line: voices in unison),
    "caption": false, "fx": {"pitch": -12, "lowpass": 3000, "volume": 0.5,
                             "reverb": {"decay": 1.0, "wet": 0.4, "delay": 0.07, "echo": 0.6, "tone": 3500}}}
 pitch is in semitones and works like tape speed: lower is also slower.
+A scene without "text" and "lines" is picture and sound only; its length is "lead" plus "pause".
+
+Episode options: "flash": false turns off the white flash and shake on cuts; "clip_volume" (or a scene's
+"clip_volume") plays the sound of the scene's own clip at that volume (default muted); "music":
+{"model": "music_v2_5", "styles": [...], "negative": [...], "volume": 0.6, "duck": 0.35 (level under the voice),
+ "chunks": [{"until": <scene number the chunk ends with; omit for the last>, "styles": [...], "text": "[Intro]"}]}
+generates an instrumental score with ElevenLabs, chunk lengths taken from the scene timings.
 """
 import argparse
 import json
@@ -19,6 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
+from music import duck_under, score
 from narration import speak
 from render import STUDIO, remotion
 from sfx import effect
@@ -100,6 +109,8 @@ def voice_lines(scene, episode):
     """The voice of a scene: its "text", or its "lines" one after another.
     Returns samples, words and length; effect tails may run past the length into the next scene."""
     base = {**episode["voice"], **scene.get("voice", {})}
+    if not scene.get("lines") and not scene.get("text"):  # a scene of picture and sound only
+        return np.zeros(1), [], 0.0
     if "lines" not in scene:
         samples, words = speak(scene["text"], base, episode["language"])
         return samples, words, len(samples) / RATE
@@ -116,6 +127,9 @@ def voice_lines(scene, episode):
         samples, stretch = apply_fx(samples, line.get("fx", {}))
         if "at" in line:
             at = line["at"]
+        elif "sync" in line:  # together with the previous line, "sync" seconds later
+            at = placed[-1][0] + line["sync"]
+            cursor = max(cursor, at + dry * stretch)
         else:
             at = cursor + line.get("pause", 0.15 if number else 0)
             cursor = at + dry * stretch
@@ -129,13 +143,14 @@ def voice_lines(scene, episode):
 
 
 def build(episode):
-    clips, scenes, shots, ducks, now = [], [], [], [], 0.0
+    clips, voices, scenes, shots, ducks, now = [], [], [], [], [], 0.0
     for scene in episode["scenes"]:
         samples, words, length = voice_lines(scene, episode)
         start = now
         voice_at = start + scene.get("lead", 0)
         end = voice_at + length
         clips.append((voice_at, samples))
+        voices.append((voice_at, samples))
         now = end + scene.get("pause", 0.12)
         words = [{"text": w["text"], "start": w["start"] + voice_at, "end": w["end"] + voice_at} for w in words]
         for spec in scene.get("sfx", []):
@@ -154,7 +169,8 @@ def build(episode):
                           duck["level"]))
         color_quotes(words, scene.get("quotes", []))
         shots += [resolve(shot, start, now, words) for shot in scene.get("shots", [])]
-        scenes.append({"visual": scene.get("visual"), "start": start, "end": now, "words": words})
+        scenes.append({"visual": scene.get("visual"), "start": start, "end": now, "words": words,
+                       "clipVolume": scene.get("clip_volume", episode.get("clip_volume", 0))})
     ending_start = now
     for spec in episode.get("endingSfx", []):
         spec = {**episode.get("sounds", {}).get(spec.get("use"), {}), **spec}
@@ -182,13 +198,33 @@ def build(episode):
         i = int(start * RATE)
         clip = clip[:len(track) - i]
         track[i:i + len(clip)] += clip
+    if "music" in episode:  # score in chunks that end with the given scenes, lowered under the voice
+        spec = episode["music"]
+        bounds = [0.0] + [scenes[chunk["until"] - 1]["end"] if chunk.get("until") else duration
+                          for chunk in spec["chunks"]]
+        bed = score(spec, np.diff(bounds))[:len(track)]
+        voice = np.zeros(len(track))
+        for start, samples in voices:
+            i = int(start * RATE)
+            samples = samples[:len(voice) - i]
+            voice[i:i + len(samples)] += samples
+        bed = bed * duck_under(voice[:len(bed)], spec.get("duck", 0.35))
+        for start, end, level in ducks:  # the scenes' quiet stretches hold for the score too
+            a, b = int(start * RATE), min(len(bed), int(end * RATE))
+            if b > a:
+                edge = min(int(0.15 * RATE), (b - a) // 2)
+                gain = np.full(b - a, float(level))
+                gain[:edge] = np.linspace(1, level, edge)
+                gain[len(gain) - edge:] = np.linspace(level, 1, edge)
+                bed[a:b] *= gain
+        track[:len(bed)] += bed
     track *= 0.95 / np.max(np.abs(track))
     if "gain_db" in episode:  # louder overall; peaks above the knee are rounded off, not clipped
         track *= 10 ** (episode["gain_db"] / 20)
         knee, room = 0.8, 0.17
         over = np.abs(track) > knee
         track[over] = np.sign(track[over]) * (knee + room * np.tanh((np.abs(track[over]) - knee) / room))
-    timeline = {key: episode[key] for key in ("series", "hook", "credit", "ending") if key in episode}
+    timeline = {key: episode[key] for key in ("series", "hook", "credit", "ending", "flash") if key in episode}
     if shots:
         shots[0]["start"] = 0.0
         for shot, following in zip(shots, shots[1:] + [{"start": ending_start}]):

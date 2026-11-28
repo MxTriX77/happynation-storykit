@@ -9,8 +9,9 @@ A pile of Python and Remotion that glues Claude, fal, Gemini and ElevenLabs into
 | `studio/googlegen.py` | Keyframes with Gemini Nano Banana 2.1 (reference images keep characters consistent) and clips with Gemini Omni Flash |
 | `studio/falvideo.py` | Clips from keyframes through fal.ai (Kling v3, PixVerse v6, Wan 3) |
 | `studio/imagegen/` | Optional local keyframes: ComfyUI + Z-Image-Turbo (needs an NVIDIA GPU) |
-| `studio/story.py` | Builds the reel: ElevenLabs voice with word timings, several voices per scene, voice fx (pitch, reverb, lowpass), sound effects and ambience, word-by-word captions, clips per scene, rendered by Remotion |
+| `studio/story.py` | Builds the reel: ElevenLabs voice with word timings, several voices per scene, voice fx (pitch, reverb, lowpass), sound effects and ambience, a score in chunks per scene ducked under the voice, the clips' own sound at a set volume, word-by-word captions, clips per scene, optional cut flash, rendered by Remotion |
 | `studio/narration.py`, `studio/sfx.py` | ElevenLabs speech and sound effects, cached so a re-render spends nothing |
+| `studio/music.py` | Score per stretch of scenes: ElevenLabs Music API (paid plans), ElevenLabs sound effects, or a local synth fallback |
 | `studio/src/` | Remotion compositions (`Story`, `Cinema`, `Chat`) |
 | `.claude/agents/` | Claude Code agents: `writer` (two story options) and `creative-producer` (script to finished reel) |
 | `.claude/skills/watch-video/` | Claude Code skill: analyzes a rendered video (cuts, hook frames, speech, loudness) for self-checks |

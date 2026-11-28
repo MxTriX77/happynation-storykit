@@ -55,14 +55,14 @@ const COVER = { width: "100%", height: "100%", objectFit: "cover" };
 const Media = ({ scene, fps }) => (
   /\.(mp4|webm|mov)$/i.test(scene.media) ? (
     <Sequence from={Math.round(scene.start * fps)}>
-      <OffthreadVideo muted src={staticFile(scene.media)} style={COVER} />
+      <OffthreadVideo muted={!scene.clipVolume} volume={scene.clipVolume || 0} src={staticFile(scene.media)} style={COVER} />
     </Sequence>
   ) : (
     <Img src={staticFile(scene.media)} style={COVER} />
   )
 );
 
-export const Story = ({ series, hook, credit, ending, scenes, endingStart }) => {
+export const Story = ({ series, hook, credit, ending, scenes, endingStart, flash: cutFlash = true }) => {
   useFonts();
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -75,8 +75,9 @@ export const Story = ({ series, hook, credit, ending, scenes, endingStart }) => 
   const local = frame - scene.start * fps;
   const progress = Math.min(1, (t - scene.start) / (scene.end - scene.start));
   const Visual = SCENES[scene.visual];
-  const flash = index > 0 ? interpolate(local, [0, 5], [0.55, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }) : 0;
-  const shake = index > 0 ? interpolate(local, [0, 8], [14, 0], { extrapolateRight: "clamp" }) * Math.sin(local * 2.4) : 0;
+  const cut = index > 0 && cutFlash;
+  const flash = cut ? interpolate(local, [0, 5], [0.55, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }) : 0;
+  const shake = cut ?interpolate(local, [0, 8], [14, 0], { extrapolateRight: "clamp" }) * Math.sin(local * 2.4) : 0;
   const card = spring({ frame: frame - endingStart * fps, fps, config: { damping: 12 } });
 
   return (
