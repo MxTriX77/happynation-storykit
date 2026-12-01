@@ -8,6 +8,7 @@ import urllib.request
 import numpy as np
 import soundfile as sf
 
+from render import STUDIO
 from sfx import CACHE as SFX_CACHE, _key
 from voices import RATE
 
@@ -23,6 +24,8 @@ def score(spec, lengths):
         return from_effects(spec, lengths)
     if spec.get("engine") == "synth":
         return synth(spec, lengths)
+    if spec.get("engine") == "file":
+        return from_file(spec, lengths)
     model = spec.get("model", "music_v2_5")
     chunks = [{"text": chunk.get("text", "[Instrumental]"), "duration_ms": max(3000, int(seconds * 1000)),
                "positive_styles": [*spec.get("styles", []), *chunk["styles"]],
@@ -49,6 +52,31 @@ def score(spec, lengths):
 
     samples = resample_poly(samples.mean(axis=1), RATE, rate)
     return samples / (np.max(np.abs(samples)) or 1.0) * 0.5 * spec.get("volume", 1.0)
+
+
+def from_file(spec, lengths):
+    """Chunks cut from a finished track ("file" in studio/): "from" is where a chunk starts in it, "to" where it ends."""
+    from scipy.signal import resample_poly
+
+    samples, rate = sf.read(STUDIO / spec["file"], dtype="float32", always_2d=True)
+    samples = resample_poly(samples.mean(axis=1), RATE, rate)
+    samples = samples / (np.max(np.abs(samples)) or 1.0) * 0.5 * spec.get("volume", 1.0)
+    fade = int(0.25 * RATE)
+    out = np.zeros(int(sum(lengths) * RATE) + fade + len(lengths))
+    at = 0
+    for chunk, seconds in zip(spec["chunks"], lengths):
+        need = int(seconds * RATE)
+        begin = int(chunk["from"] * RATE) if "from" in chunk else max(0, int(chunk["to"] * RATE) - need)
+        piece = samples[begin:begin + need + fade].copy()
+        edge = min(fade, len(piece) // 2)
+        piece[:edge] *= np.linspace(0, 1, edge)
+        if chunk.get("stop"):  # break off at the end of the chunk instead of fading into the next one
+            piece = piece[:need]
+        else:
+            piece[len(piece) - edge:] *= np.linspace(1, 0, edge)
+        out[at:at + len(piece)] += piece
+        at += need
+    return out
 
 
 def from_effects(spec, lengths):

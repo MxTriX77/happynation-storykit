@@ -9,9 +9,9 @@ A pile of Python and Remotion that glues Claude, fal, Gemini and ElevenLabs into
 | `studio/googlegen.py` | Keyframes with Gemini Nano Banana 2.1 (reference images keep characters consistent) and clips with Gemini Omni Flash |
 | `studio/falvideo.py` | Clips from keyframes through fal.ai (Kling v3, PixVerse v6, Wan 3), keyframes through Nano Banana 2; a lost connection doesn't lose a paid request |
 | `studio/imagegen/` | Optional local keyframes: ComfyUI + Z-Image-Turbo (needs an NVIDIA GPU) |
-| `studio/story.py` | Builds the reel: ElevenLabs voice with word timings, several voices per scene, voice fx (pitch, reverb, lowpass), sound effects and ambience, a score in chunks per scene ducked under the voice, the clips' own sound at a set volume, word-by-word captions, clips per scene, optional cut flash, captions movable per scene, `--silent` drafts and `--timings` that spend nothing on effects or music, rendered by Remotion |
+| `studio/story.py` | Builds the reel: ElevenLabs voice with word timings, narration by whole acts cut at scene marks (one request, so the delivery runs through it), several voices per scene, voice fx (pitch, reverb, lowpass), sound effects and ambience, a score in chunks per scene ducked under the voice, the clips' own sound at a set volume, word-by-word captions, clips per scene, optional cut flash, captions movable per scene, `--silent` drafts and `--timings` that spend nothing on effects or music, rendered by Remotion |
 | `studio/narration.py`, `studio/sfx.py` | ElevenLabs speech and sound effects, cached so a re-render spends nothing |
-| `studio/music.py` | Score per stretch of scenes: ElevenLabs Music API (paid plans), ElevenLabs sound effects, or a local synth fallback |
+| `studio/music.py` | Score per stretch of scenes: ElevenLabs Music API (paid plans), ElevenLabs sound effects, a local synth fallback, or chunks cut from a finished track |
 | `studio/src/` | Remotion compositions (`Story`, `Cinema`, `Chat`) |
 | `.claude/agents/` | Claude Code agents: `writer` (two story options) and `creative-producer` (script to finished reel) |
 | `.claude/skills/watch-video/` | Claude Code skill: analyzes a rendered video (cuts, hook frames, speech, loudness) for self-checks |

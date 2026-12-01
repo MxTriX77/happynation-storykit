@@ -13,6 +13,8 @@ Instead of "text" a scene may have "lines", spoken one after another, each with 
                             "reverb": {"decay": 1.0, "wet": 0.4, "delay": 0.07, "echo": 0.6, "tone": 3500}}}
 pitch is in semitones and works like tape speed: lower is also slower.
 A scene without "text" and "lines" is picture and sound only; its length is "lead" plus "pause".
+An episode with "acts": [{"text": "[quietly] |1| First words |2| of the next scene |~0.9| after a silence.", "volume": 1}]
+speaks every act in one request and changes scene at the |id| marks; such scenes have an "id" and no lines.
 "caption_top" (pixels from the top, default 1200) moves the captions of a scene off something they would hide.
 
 Episode options: "flash": false turns off the white flash and shake on cuts; "clip_volume" (or a scene's
@@ -164,16 +166,66 @@ def voice_lines(scene, episode):
     return mix, sorted(words, key=lambda w: w["start"]), cursor
 
 
+def split_act(act, episode):
+    """Speak a whole act in one request, so the delivery runs through it, and cut it where the scenes change.
+    In its text |6| starts the scene with that "id" and |~0.9| inserts a silence. Returns {id: (samples, words, length)}."""
+    pieces = re.split(r"\|([^|]+)\|", act["text"])
+    marks, spoken = [], 0  # (word number, scene id or silence)
+    for number, piece in enumerate(pieces):
+        if number % 2:
+            marks.append((spoken, piece))
+        else:
+            spoken += sum(any(c.isalnum() for c in w) for w in re.sub(r"\[[^\]]*\]", " ", piece).split())
+    text = " ".join("".join(pieces[::2]).split())
+    if not marks or marks[0][0] or marks[0][1].startswith("~"):
+        raise SystemExit(f"error: an act must begin with a scene mark: {text[:60]}")
+    samples, words = say(text, {**episode["voice"], **act.get("voice", {})}, episode["language"])
+    samples = samples * act.get("volume", 1.0)
+    if len(words) != spoken:
+        raise SystemExit(f"error: {spoken} words written, {len(words)} spoken in: {text}")
+    loud = np.flatnonzero(np.abs(samples) > 0.02)
+    first, last = max(0, loud[0] - int(0.04 * RATE)), min(len(samples), loud[-1] + int(0.15 * RATE))
+
+    def cut(word):  # the quietest moment between two words
+        if word == 0:
+            return first
+        a, b = int((words[word - 1]["end"] - 0.06) * RATE), int((words[word]["start"] + 0.06) * RATE)
+        hop = RATE // 100
+        spots = range(max(0, a), max(a + 1, b), hop)
+        return min(spots, key=lambda i: float(np.mean(samples[max(0, i - hop):i + hop] ** 2)))
+
+    parts, current = {}, None
+    for (word, mark), (following, _) in zip(marks, marks[1:] + [(len(words), "")]):
+        begin, end = cut(word), last if following == len(words) else cut(following)
+        said = [{**w, "start": w["start"] - begin / RATE, "end": w["end"] - begin / RATE} for w in words[word:following]]
+        before = np.zeros(0)
+        if mark.startswith("~"):
+            before = np.concatenate([parts[current][0], np.zeros(int(float(mark[1:]) * RATE))])
+            said = parts[current][1] + [{**w, "start": w["start"] + len(before) / RATE,
+                                         "end": w["end"] + len(before) / RATE} for w in said]
+        else:
+            current = mark
+        voice = np.concatenate([before, samples[begin:end]])
+        parts[current] = (voice, said, len(voice) / RATE)
+    return parts
+
+
 def build(episode):
     clips, voices, scenes, shots, ducks, now = [], [], [], [], [], 0.0
+    acts = {}
+    for act in episode.get("acts", []):
+        acts.update(split_act(act, episode))
+    missing = set(acts) - {scene.get("id") for scene in episode["scenes"]}
+    if missing:
+        raise SystemExit(f"error: no scene with id {', '.join(sorted(missing))}")
     for scene in episode["scenes"]:
-        samples, words, length = voice_lines(scene, episode)
+        samples, words, length = acts.get(scene.get("id")) or voice_lines(scene, episode)
         start = now
         voice_at = start + scene.get("lead", 0)
         end = voice_at + length
         clips.append((voice_at, samples))
         voices.append((voice_at, samples))
-        now = end + scene.get("pause", 0.12)
+        now = end + scene.get("pause", 0.0 if scene.get("id") in acts else 0.12)
         words = [{"text": w["text"], "start": w["start"] + voice_at, "end": w["end"] + voice_at} for w in words]
         for spec in scene.get("sfx", []) if BED else []:
             spec = {**episode.get("sounds", {}).get(spec.get("use"), {}), **spec}
