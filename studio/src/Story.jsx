@@ -30,13 +30,15 @@ const chunks = (words) => {
   return out;
 };
 
-const Captions = ({ words, t, fps }) => {
+const CAPTION_TOP = 1200;
+
+const Captions = ({ words, t, fps, top }) => {
   const groups = chunks(words);
   const group = [...groups].reverse().find((g) => t >= g[0].start - 0.05);
   if (!group) return null;
   const pop = spring({ frame: (t - group[0].start) * fps, fps, config: { damping: 13, mass: 0.4 } });
   return (
-    <div style={{ position: "absolute", top: 1200, left: LEFT, width: WIDTH, display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "0 22px", transform: `scale(${0.82 + 0.18 * pop})` }}>
+    <div style={{ position: "absolute", top, left: LEFT, width: WIDTH, display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "0 22px", transform: `scale(${0.82 + 0.18 * pop})` }}>
       {group.map((word, i) => {
         const active = t >= word.start && (i === group.length - 1 || t < group[i + 1].start);
         return (
@@ -70,6 +72,7 @@ export const Story = ({ series, hook, credit, ending, scenes, endingStart, flash
   const done = t >= endingStart;
   const index = Math.max(0, scenes.findLastIndex((s) => t >= s.start));
   const scene = scenes[index];
+  const captionTop = scene?.captionTop ?? CAPTION_TOP;
   if (!scene) return <AbsoluteFill style={{ background: "#05060a" }} />;
 
   const local = frame - scene.start * fps;
@@ -94,7 +97,7 @@ export const Story = ({ series, hook, credit, ending, scenes, endingStart, flash
         )}
       </AbsoluteFill>
       <AbsoluteFill style={{ background: "radial-gradient(ellipse at 50% 42%, transparent 45%, rgba(0,0,0,0.75) 100%)" }} />
-      <AbsoluteFill style={{ background: "linear-gradient(to bottom, transparent 55%, rgba(0,0,0,0.7) 68%, transparent 88%)" }} />
+      <AbsoluteFill style={{ background: "linear-gradient(to bottom, transparent 55%, rgba(0,0,0,0.7) 68%, transparent 88%)", transform: `translateY(${captionTop - CAPTION_TOP}px)` }} />
       <AbsoluteFill style={{ background: "white", opacity: flash }} />
       <div style={{ position: "absolute", top: 170, left: LEFT, width: WIDTH, textAlign: "center", color: GOLD, fontWeight: 800, fontSize: 32, letterSpacing: 4, textTransform: "uppercase", textShadow: "0 3px 12px black" }}>
         {series}
@@ -107,7 +110,7 @@ export const Story = ({ series, hook, credit, ending, scenes, endingStart, flash
           </div>
         </div>
       )}
-      {!done && <Captions words={scene.words} t={t} fps={fps} />}
+      {!done && <Captions words={scene.words} t={t} fps={fps} top={captionTop} />}
       {done && (
         <div style={{ position: "absolute", top: 620, left: LEFT, width: WIDTH, textAlign: "center", transform: `scale(${0.75 + 0.25 * card})` }}>
           {ending.map((line, i) => (

@@ -6,6 +6,11 @@ The plan is a JSON file:
    "shots": [{"scene": 1, "image": "media/nf01/k1.png", "end": "media/nf01/k1-end.png",
               "prompt": "slow push in, the light flickers", "seconds": 5, "model": "pixverse-v6",
               "params": {"seed": 3}}]}
+A plan with "images" instead of "shots" draws keyframes with Nano Banana 2 -> <out>/<name>.png
+(same format as googlegen.py images; refs go to the edit endpoint, up to 14):
+  {"out": "media/nf03", "model": "nano-banana-2", "style": "...", "aspect": "9:16", "size": "1K",
+   "images": [{"name": "k1", "prompt": "...", "style": "replaces the plan style", "refs": ["media/nf03/ref.png"]}]}
+Refs are read when the estimate is made, so pictures that use each other are drawn in stages with --only.
 Paths are relative to studio/. Without --yes only the cost estimate is printed and nothing is sent.
 Finished clips are cached by model, settings and picture bytes, so a second run spends nothing.
 The key comes from FAL_KEY or studio/fal.key (git-ignored).
@@ -38,6 +43,11 @@ MODELS = {
     "wan-3": {"endpoint": "alibaba/wan-3.0/image-to-video", "price": 0.10,
               "start": "start_image_url", "end": "end_image_url", "seconds": int,
               "fixed": {"resolution": "720p", "aspect_ratio": "9:16", "audio": False}},
+}
+# Checked on fal.ai/models/fal-ai/nano-banana-2 2026-11-28: $0.08 per 1K image (2K x1.5, 4K x2).
+IMAGE_MODELS = {
+    "nano-banana-2": {"text": "fal-ai/nano-banana-2", "edit": "fal-ai/nano-banana-2/edit",
+                      "price": {"1K": 0.08, "2K": 0.12, "4K": 0.16}},
 }
 
 
@@ -83,7 +93,29 @@ def request_body(plan, shot):
     return name, model, body, CACHE / f"{digest.hexdigest()[:16]}.mp4"
 
 
-def call(url, body=None):
+def image_jobs(plan, only):
+    """Name, endpoint, body, cache path and price of every picture of an image plan."""
+    model = IMAGE_MODELS[plan.get("model", "nano-banana-2")]
+    size = plan.get("size", "1K")
+    for entry in plan["images"]:
+        if only and entry["name"] not in only:
+            continue
+        prompt = ", ".join(p for p in (entry["prompt"], entry.get("style", plan.get("style", ""))) if p)
+        body = {"prompt": prompt, "aspect_ratio": plan.get("aspect", "9:16"), "resolution": size,
+                "num_images": 1, "output_format": "png"}
+        endpoint = model["edit" if entry.get("refs") else "text"]
+        digest = hashlib.sha256(endpoint.encode())
+        if entry.get("refs"):
+            body["image_urls"] = []
+            for path in entry["refs"]:
+                uri, data = picture(path)
+                body["image_urls"].append(uri)
+                digest.update(data)
+        digest.update(json.dumps({k: v for k, v in body.items() if k != "image_urls"}, sort_keys=True).encode())
+        yield entry["name"], endpoint, body, CACHE / f"{digest.hexdigest()[:16]}.png", model["price"][size], prompt
+
+
+def call(url, body=None, tries=20):
     request = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(),
                                      headers={"Authorization": f"Key {key()}", "Content-Type": "application/json"})
     try:
@@ -91,12 +123,21 @@ def call(url, body=None):
             return json.loads(response.read())
     except urllib.error.HTTPError as error:
         sys.exit(f"error: fal.ai returned {error.code}: {error.read().decode(errors='replace')[:400]}")
-    except urllib.error.URLError as error:
-        sys.exit(f"error: cannot reach fal.ai: {error.reason}")
+    except (urllib.error.URLError, TimeoutError) as error:
+        if body is None and tries > 1:  # a lost connection must not lose a paid request
+            time.sleep(15)
+            return call(url, tries=tries - 1)
+        sys.exit(f"error: cannot reach fal.ai: {error}")
 
 
 def generate(endpoint, body, target, scene):
-    queued = call(f"https://queue.fal.run/{endpoint}", body)
+    pending = target.with_suffix(".pending.json")  # a paid request that has not been downloaded yet
+    if pending.is_file():
+        queued = json.loads(pending.read_text(encoding="utf-8"))
+    else:
+        queued = call(f"https://queue.fal.run/{endpoint}", body)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        pending.write_text(json.dumps(queued), encoding="utf-8")
     started = time.time()
     while True:
         status = call(queued["status_url"])["status"]
@@ -105,14 +146,20 @@ def generate(endpoint, body, target, scene):
         if time.time() - started > 900:
             sys.exit(f"error: scene {scene}: no result after 15 min (request {queued['request_id']})")
         time.sleep(5)
-    result = call(queued["response_url"])
-    url = (result.get("video") or {}).get("url")
+    try:
+        result = call(queued["response_url"])
+    except SystemExit as error:
+        if "fal.ai returned 4" in str(error):  # rejected for good: the next run must submit again
+            pending.unlink()
+        raise
+    url = (result.get("video") or (result.get("images") or [{}])[0]).get("url")
     if not url:
-        sys.exit(f"error: scene {scene}: no video in the answer: {json.dumps(result)[:400]}")
+        sys.exit(f"error: {scene}: no video or image in the answer: {json.dumps(result)[:400]}")
     target.parent.mkdir(parents=True, exist_ok=True)
     with urllib.request.urlopen(url, timeout=300) as response, open(target.with_suffix(".part"), "wb") as out:
         shutil.copyfileobj(response, out)
     target.with_suffix(".part").replace(target)
+    pending.unlink()
     print(f"scene {scene}: done in {time.time() - started:.0f} s")
 
 
@@ -120,11 +167,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("plan", help="plan JSON file")
     parser.add_argument("--yes", action="store_true", help="send the requests that are not cached (spends money)")
-    parser.add_argument("--only", type=int, nargs="+", help="scene numbers to process")
+    parser.add_argument("--only", nargs="+", help="scene numbers (or picture names) to process")
     args = parser.parse_args()
 
     plan = json.loads(Path(args.plan).read_text(encoding="utf-8"))
-    shots = [s for s in plan["shots"] if not args.only or s["scene"] in args.only]
+    if "images" in plan:
+        return images(plan, args)
+    shots = [s for s in plan["shots"] if not args.only or str(s["scene"]) in args.only]
     jobs, total = [], 0.0
     for shot in shots:
         name, model, body, cached = request_body(plan, shot)
@@ -144,6 +193,24 @@ def main():
         folder.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(cached, folder / f"{scene}.mp4")
     print(f"clips in {folder}")
+
+
+def images(plan, args):
+    jobs = list(image_jobs(plan, args.only))
+    total = sum(0.0 if cached.is_file() else price for _, _, _, cached, price, _ in jobs)
+    for name, _, _, cached, price, prompt in jobs:
+        print(f"{name}: {'cached' if cached.is_file() else f'${price:.2f}'}: {prompt[:70]}")
+    print(f"estimate: ${total:.2f}")
+    if total and not args.yes:
+        print("nothing sent; run again with --yes to generate")
+        return
+    folder = STUDIO / plan["out"]
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, endpoint, body, cached, _, _ in jobs:
+        if not cached.is_file():
+            generate(endpoint, body, cached, name)
+        shutil.copyfile(cached, folder / f"{name}.png")
+    print(f"pictures in {folder}")
 
 
 if __name__ == "__main__":

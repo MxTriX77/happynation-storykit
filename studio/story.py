@@ -13,6 +13,7 @@ Instead of "text" a scene may have "lines", spoken one after another, each with 
                             "reverb": {"decay": 1.0, "wet": 0.4, "delay": 0.07, "echo": 0.6, "tone": 3500}}}
 pitch is in semitones and works like tape speed: lower is also slower.
 A scene without "text" and "lines" is picture and sound only; its length is "lead" plus "pause".
+"caption_top" (pixels from the top, default 1200) moves the captions of a scene off something they would hide.
 
 Episode options: "flash": false turns off the white flash and shake on cuts; "clip_volume" (or a scene's
 "clip_volume") plays the sound of the scene's own clip at that volume (default muted); "music":
@@ -22,6 +23,7 @@ generates an instrumental score with ElevenLabs, chunk lengths taken from the sc
 """
 import argparse
 import json
+import re
 from fractions import Fraction
 from pathlib import Path
 
@@ -34,6 +36,26 @@ from sfx import effect
 from voices import RATE
 
 TAIL = 3.2  # seconds of the closing card
+SILENT = False  # --silent: no ElevenLabs at all; lines are silence timed by estimate()
+BED = True  # effects, ambient and music; off for --silent and --timings (timings depend on the voice only)
+
+
+def estimate(text):
+    """A silent stand-in for a line at a slow narration pace (about 10 letters a second, as measured on our cached v3 lines),
+    with word times for the captions. A lone dash or ellipsis counts as a short pause."""
+    t, words = 0.0, []
+    for token in re.sub(r"\[[^\]]*\]", " ", text).split():
+        letters = sum(c.isalnum() for c in token)
+        if letters:
+            words.append({"text": token, "start": t, "end": t + 0.068 * letters + 0.05})
+            t = words[-1]["end"]
+        t += 0.4 if token[-1] in ".!?…" else 0.2 if token[-1] in ",:;—-" else 0.06
+    t = words[-1]["end"] if words else t  # a real line is trimmed right after its last word
+    return np.zeros(int(t * RATE) + 1), words
+
+
+def say(text, settings, language):
+    return estimate(text) if SILENT else speak(text, settings, language)
 
 
 def moment(value, start, end, words):
@@ -112,12 +134,12 @@ def voice_lines(scene, episode):
     if not scene.get("lines") and not scene.get("text"):  # a scene of picture and sound only
         return np.zeros(1), [], 0.0
     if "lines" not in scene:
-        samples, words = speak(scene["text"], base, episode["language"])
+        samples, words = say(scene["text"], base, episode["language"])
         return samples, words, len(samples) / RATE
     placed, words, cursor = [], [], 0.0
     for number, line in enumerate(scene["lines"]):
         settings = {**base, **episode.get("voices", {}).get(line.get("who"), {}), **line.get("voice", {})}
-        samples, said = speak(line["text"], settings, episode["language"])
+        samples, said = say(line["text"], settings, episode["language"])
         loud = np.flatnonzero(np.abs(samples) > 0.02)  # v3 may leave a second of silence around a line
         if len(loud):
             cut = max(0, loud[0] - int(0.04 * RATE))
@@ -153,7 +175,7 @@ def build(episode):
         voices.append((voice_at, samples))
         now = end + scene.get("pause", 0.12)
         words = [{"text": w["text"], "start": w["start"] + voice_at, "end": w["end"] + voice_at} for w in words]
-        for spec in scene.get("sfx", []):
+        for spec in scene.get("sfx", []) if BED else []:
             spec = {**episode.get("sounds", {}).get(spec.get("use"), {}), **spec}
             at = spec.get("at", "start")
             # "end" of an effect means the end of the narration; shots use the end of the scene.
@@ -170,15 +192,16 @@ def build(episode):
         color_quotes(words, scene.get("quotes", []))
         shots += [resolve(shot, start, now, words) for shot in scene.get("shots", [])]
         scenes.append({"visual": scene.get("visual"), "start": start, "end": now, "words": words,
-                       "clipVolume": scene.get("clip_volume", episode.get("clip_volume", 0))})
+                       "clipVolume": scene.get("clip_volume", episode.get("clip_volume", 0)),
+                       **({"captionTop": scene["caption_top"]} if "caption_top" in scene else {})})
     ending_start = now
-    for spec in episode.get("endingSfx", []):
+    for spec in episode.get("endingSfx", []) if BED else []:
         spec = {**episode.get("sounds", {}).get(spec.get("use"), {}), **spec}
         clips.append((ending_start, effect(spec)[int(spec.get("skip", 0) * RATE):]))
     duration = now + episode.get("tail", TAIL)
 
     track = np.zeros(int(duration * RATE) + 1)
-    if "ambient" in episode:
+    if "ambient" in episode and BED:
         bed = effect(episode["ambient"])
         fade = int(0.4 * RATE)
         ramp = np.linspace(0, 1, fade)
@@ -198,7 +221,7 @@ def build(episode):
         i = int(start * RATE)
         clip = clip[:len(track) - i]
         track[i:i + len(clip)] += clip
-    if "music" in episode:  # score in chunks that end with the given scenes, lowered under the voice
+    if "music" in episode and BED:  # score in chunks that end with the given scenes, lowered under the voice
         spec = episode["music"]
         bounds = [0.0] + [scenes[chunk["until"] - 1]["end"] if chunk.get("until") else duration
                           for chunk in spec["chunks"]]
@@ -218,7 +241,7 @@ def build(episode):
                 gain[len(gain) - edge:] = np.linspace(level, 1, edge)
                 bed[a:b] *= gain
         track[:len(bed)] += bed
-    track *= 0.95 / np.max(np.abs(track))
+    track *= 0.95 / (np.max(np.abs(track)) or 1.0)
     if "gain_db" in episode:  # louder overall; peaks above the knee are rounded off, not clipped
         track *= 10 ** (episode["gain_db"] / 20)
         knee, room = 0.8, 0.17
@@ -265,7 +288,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("episode", help="story JSON file")
     parser.add_argument("--out", help="output MP4 (default: ../out/<episode>.mp4)")
+    parser.add_argument("--silent", action="store_true",
+                        help="draft without voice, effects and music (spends no credits): estimated line timings")
+    parser.add_argument("--timings", action="store_true", help="print the scene timings (voice only: no effects or music are made) and stop before rendering")
     args = parser.parse_args()
+    global SILENT, BED
+    SILENT, BED = args.silent, not (args.silent or args.timings)
 
     path = Path(args.episode).resolve()
     episode = json.loads(path.read_text(encoding="utf-8"))
@@ -278,6 +306,11 @@ def main():
         assets = find_media(path.stem, timeline["scenes"])
         name = f"{path.stem}-media" if assets else path.stem
     out = Path(args.out).resolve() if args.out else STUDIO.parent / "out" / f"{name}.mp4"
+    if args.timings:
+        for number, scene in enumerate(timeline["scenes"], 1):
+            print(f"{number:2} {scene['start']:6.2f}-{scene['end']:6.2f} ({scene['end'] - scene['start']:5.2f} s) {scene['visual']}")
+        print(f"duration {timeline['duration']:.2f} s")
+        return
     remotion("Cinema" if cinema else "Story", track, timeline, out, assets)
     if cinema:
         print(f"shots: {len(timeline['shots'])}, pictures: {len(assets)}")
